@@ -1,63 +1,92 @@
 const axios = require("axios");
 
+// ================= MY API =================
+const apiUrl = "https://juwel-ai-api.onrender.com/api/ai";
+const API_KEY = "juwel-chat-api";
+
+const RULE = "Your name is JUWEL AI. The user is from Bangladesh. If they write Bangla or Banglish (Bangla in English letters), reply in Bangla script, never Hindi. Otherwise reply in their language.";
+
 module.exports.config = {
-    name: "ai",
-    version: "2.0.0",
-    hasPermssion: 0,
-    credits: "Priyansh Rajput (fixed)",
-    description: "প্রশ্ন করলে AI উত্তর দেয় (Gemini কী থাকলে সেটা, না থাকলে বিকল্প সার্ভার)",
-    commandCategory: "ai",
-    usages: "ai [প্রশ্ন]",
-    cooldowns: 2,
-    dependencies: { "axios": "" }
+  name: "ai",
+  version: "1.2",
+  hasPermssion: 0,
+  credits: "乛 M𝆠፝֟R ཐི༏ཋྀ JU𝆠፝֟W𝆠፝֟ELꜛཐི༏ཋྀ࿐",
+  description: "AI Chat (UI + reply system)",
+  commandCategory: "ai",
+  usages: "[question]",
+  cooldowns: 5,
+  aliases: ["gemini", "gem"]
 };
 
-const SYSTEM = "বাংলায় বা প্রশ্ন যে ভাষায় হবে সেই ভাষায় সংক্ষেপে উত্তর দাও। মার্কডাউন (** বা #) ব্যবহার কোরো না।";
+module.exports.run = async function({ api, event, args }) {
+  const { threadID, messageID, senderID } = event;
+  const content = args.join(" ");
 
-function getGeminiKey() {
-    const c = (global.configModule && global.configModule.ai) || (global.config && global.config.ai) || {};
-    return c.apiKey || "";
-}
+  if (!content) {
+    return api.sendMessage("❌ কিছু জিজ্ঞেস করো বেবি ❤️", threadID, messageID);
+  }
 
-async function askGemini(question, key) {
-    const r = await axios.post(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
-        {
-            systemInstruction: { parts: [{ text: SYSTEM }] },
-            contents: [{ role: "user", parts: [{ text: question }] }],
-            generationConfig: { maxOutputTokens: 600 }
-        },
-        { params: { key }, timeout: 45000 }
-    );
-    const parts = r.data && r.data.candidates && r.data.candidates[0] && r.data.candidates[0].content && r.data.candidates[0].content.parts;
-    return (parts || []).map(p => p.text || "").join("").trim() || null;
-}
+  return askAI(api, threadID, messageID, senderID, content);
+};
 
-async function askFallback(question) {
-    const r = await axios.get("https://blackboxai-tlh1.onrender.com/api/blackboxai", { params: { query: question }, timeout: 30000 });
-    const text = r.data && (r.data.priyansh || r.data.answer || r.data.result);
-    return text ? String(text).trim() : null;
-}
+// Reply handler
+module.exports.handleReply = async function({ api, event }) {
+  const { threadID, messageID, senderID, body } = event;
+  if (!body) return;
+  return askAI(api, threadID, messageID, senderID, body);
+};
 
-module.exports.run = async function ({ api, event, args }) {
-    const { threadID, messageID } = event;
-    const question = (args || []).join(" ").trim();
-    if (!question) return api.sendMessage("❌ প্রশ্ন লেখো।\nউদাহরণ: ai বাংলাদেশের রাজধানী কী?", threadID, messageID);
+async function askAI(api, threadID, messageID, senderID, content) {
+
+  api.sendMessage("🔎 প্রশ্ন খুঁজতেছি...\n⏳ অপেক্ষা করো বেবি...", threadID, async (err, info) => {
+    if (err || !info) return;
 
     try {
-        api.setMessageReaction("⌛", messageID, () => {}, true);
-        const key = getGeminiKey();
-        let answer = null;
-        if (key) answer = await askGemini(question, key);
-        if (!answer) answer = await askFallback(question);
-        if (!answer) throw new Error("খালি উত্তর");
 
-        api.setMessageReaction("✅", messageID, () => {}, true);
-        return api.sendMessage(answer.slice(0, 1800), threadID, messageID);
+      const res = await axios.get(apiUrl, {
+        params: { key: API_KEY, q: `${RULE}\n\nUser: ${content}` },
+        timeout: 120000,
+        validateStatus: () => true
+      });
+
+      const answer = String((res.data && res.data.reply) || "").trim();
+      if (!answer) {
+        throw new Error(JSON.stringify((res.data && res.data.error) || res.status).slice(0, 300));
+      }
+
+      // UI DESIGN
+      const ui = `
+╭─❍
+│ 🤖 AI ASSISTANT
+╰───────────────⧕
+
+📝 𝗬𝗼𝘂𝗿 𝗤𝘂𝗲𝘀𝘁𝗶𝗼𝗻:
+╭─────────────
+${content}
+╰─────────────
+
+💬 𝗔𝗜 𝗥𝗲𝗽𝗹𝘆:
+╭─────────────
+${answer}
+╰─────────────
+
+╭─────────────
+│ ❤️ AI Chat
+│ 👑 Credits: ${module.exports.config.credits}
+╰─────────────
+`;
+
+      api.editMessage(ui, info.messageID);
+
+      // রিপ্লাই ধরার জন্য
+      global.client.handleReply.push({
+        name: module.exports.config.name,
+        messageID: info.messageID,
+        author: senderID
+      });
+
     } catch (e) {
-        api.setMessageReaction("❌", messageID, () => {}, true);
-        console.log("[ai error]", e && e.message || e);
-        const hint = getGeminiKey() ? "" : "\n(config.json এ ai এর apiKey বসালে আরও ভালো কাজ করবে)";
-        return api.sendMessage("😔 এখন উত্তর দিতে পারছি না। একটু পরে আবার চেষ্টা করো।" + hint, threadID, messageID);
+      api.editMessage("❌ Error: " + e.message, info.messageID);
     }
-};
+  }, messageID);
+}
