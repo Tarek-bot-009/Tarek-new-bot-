@@ -93,7 +93,7 @@ function toBoldFont(text) {
 
 function processReply(text) {
   if (!text) return "";
-  const protectedNumber = "+880173431****";
+  const protectedNumber = "+8801943488192;
   if (text.includes(protectedNumber)) return text;
   if (/[a-zA-Z]/.test(text)) return toBoldFont(text);
   return text;
